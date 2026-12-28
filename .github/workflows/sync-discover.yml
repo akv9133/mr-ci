@@ -63,7 +63,7 @@ jobs:
           grep '^::DISCOVER_SUMMARY::' /tmp/discover.log | tail -1 | sed 's/^::DISCOVER_SUMMARY:://' > /tmp/summary.json
           [ -s /tmp/summary.json ] || echo '{}' > /tmp/summary.json
           { echo "== sync.discover"; cat /tmp/discover.log; } >> "$RUNNER_TEMP/out.log"
-          jq -r '"imported=\(.series_imported // 0) failed=\(.series_failed // 0)"' /tmp/summary.json
+          jq -r '"sources=\(.per_source // {} | length) listed=\([.per_source[]?.remote] | add // 0) new_found=\([.per_source[]?.new_found] | add // 0) imported=\(.series_imported // 0) failed=\(.series_failed // 0)"' /tmp/summary.json
           echo "exit=$rc"
           exit $rc
       - id: alert
