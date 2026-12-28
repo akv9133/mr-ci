@@ -13,6 +13,9 @@ inputs:
   code-repo:
     description: owner/name of the private code repo.
     required: true
+  python:
+    description: "'true' sets up Python and installs code/sync/requirements.txt; 'false' skips both (Node jobs)."
+    default: 'true'
 
 runs:
   using: composite
@@ -35,6 +38,7 @@ runs:
         persist-credentials: false
 
     - name: Set up Python
+      if: inputs.python == 'true'
       uses: actions/setup-python@v5
       with:
         python-version: '3.11'
@@ -42,6 +46,7 @@ runs:
         cache-dependency-path: code/sync/requirements.txt
 
     - name: Install Python deps
+      if: inputs.python == 'true'
       shell: bash
       working-directory: code
       run: bash "$GITHUB_WORKSPACE/quiet.sh" pip install -q -r sync/requirements.txt

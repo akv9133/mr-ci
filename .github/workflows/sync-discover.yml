@@ -1,0 +1,80 @@
+name: Discover new series
+
+# The private repo's sync-discover.yml (daily new-series pass), run here while its owner has no hosted
+# minutes. Output goes to the private log, mailed on failure; this log shows counts only.
+
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Enumerate and log, no writes'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-discover
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      D1_PROXY_URL: ${{ secrets.D1_PROXY_URL }}
+      D1_PROXY_SECRET: ${{ secrets.D1_PROXY_SECRET }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      CDN_BASE: ${{ secrets.CDN_BASE }}
+      APP_URL: ${{ secrets.APP_URL }}
+      SYNC_SECRET: ${{ secrets.SYNC_SECRET }}
+      DISCOVER_ARGS: ${{ secrets.DISCOVER_ARGS }}
+      ERROR_REPORT_URL: ${{ secrets.ERROR_REPORT_URL }}
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+      EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+      SITE_NAME: ${{ secrets.SITE_NAME }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: prep
+        uses: ./.github/actions/prep
+        with:
+          need: >-
+            D1_PROXY_URL D1_PROXY_SECRET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET R2_ENDPOINT CDN_BASE
+            APP_URL SYNC_SECRET DISCOVER_ARGS ERROR_REPORT_URL RESEND_API_KEY ALERT_EMAIL EMAIL_FROM SITE_NAME
+          deploy-key: ${{ secrets.CODE_DEPLOY_KEY }}
+          code-repo: ${{ secrets.CODE_REPO }}
+      - id: discover
+        name: Discover new series
+        working-directory: code
+        run: |
+          ARGS="$DISCOVER_ARGS"
+          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          python -m sync.discover $ARGS > /tmp/discover.log 2>&1
+          rc=$?
+          grep '^::DISCOVER_SUMMARY::' /tmp/discover.log | tail -1 | sed 's/^::DISCOVER_SUMMARY:://' > /tmp/summary.json
+          [ -s /tmp/summary.json ] || echo '{}' > /tmp/summary.json
+          { echo "== sync.discover"; cat /tmp/discover.log; } >> "$RUNNER_TEMP/out.log"
+          jq -r '"imported=\(.series_imported // 0) failed=\(.series_failed // 0)"' /tmp/summary.json
+          echo "exit=$rc"
+          exit $rc
+      - id: alert
+        name: Email failure alert
+        if: always() && steps.prep.outcome == 'success'
+        working-directory: code
+        run: >-
+          bash "$GITHUB_WORKSPACE/quiet.sh" python -m sync.alert --summary /tmp/summary.json --log /tmp/discover.log
+          --workflow "Discover new series" --job-status "${{ job.status }}"
+      - name: Mail on failure
+        if: failure()
+        env:
+          STEPS_JSON: ${{ toJSON(steps) }}
+        run: python3 "$GITHUB_WORKSPACE/mail_failure.py"
